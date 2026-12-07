@@ -4,14 +4,14 @@
 
 ## 最新版本
 
-- v1.0.1（versionCode 2）
+- v1.0.3（versionCode 4）
 - 安装包：见 [Releases](../../releases/latest)
 - 包名：`com.qmusic.watch`
 - 最低系统：Android 8.1（API 27）
 
 ## 安装
 
-1. 下载 `qmusic-watch-1.0.1.apk`。
+1. 下载 `qmusic-watch-1.0.3.apk`。
 2. 通过 adb 或手表文件管理器安装。
 3. 打开 App → 设置 → 音源设置，填写聆澜音源 API Key。
 4. 抽屉 → 登录，用手机 QQ / 微信扫码。
