@@ -4,7 +4,7 @@
 
 ## 最新版本
 
-- v1.5.5（versionCode 22）
+- v1.5.6（versionCode 23）
 - 主界面四页横滑：我的 / 首页 / 发现 / 收藏，默认进入首页
 - 安装包：见 [Releases](../../releases/latest)
 - 包名：`com.qmusic.watch`
@@ -12,7 +12,7 @@
 
 ## 安装
 
-1. 下载 `qmusic-watch-1.5.5.apk`。
+1. 下载 `qmusic-watch-1.5.6.apk`。
 2. 通过 adb 或手表文件管理器安装。
 3. 打开 App → 我的 → 设置 → 音源设置，填写聆澜音源 API Key。
 4. 我的 → 登录，用手机 QQ / 微信扫码。
@@ -37,6 +37,13 @@
 - 其他：完整队列播放全部、独立原子文件断点续播、听歌统计、应用内检查更新
 
 ## 更新记录
+
+### v1.5.6
+
+- 修复离线播放收藏列表本地歌曲时，播放页收藏心形按钮持续闪烁的问题：
+  - `DownloadStore.ensureExtras()` 离线直接跳过，并增加 10 分钟尝试冷却且仅在文件实际更新时通知刷新，彻底消除与 `PlayerActivity.downloadListener` 的循环重刷
+  - `FavoriteCache.ensureLoaded()` 离线不再发起网络请求，启动时后台预热本地收藏顺序缓存；`PlayerActivity.refreshFavorite()` 优先同步读取本地缓存且不再先重置为未收藏，消除白/红闪烁
+  - `PlaybackService` 切歌首帧即识别本地文件并离线跳过预取
 
 ### v1.5.5
 
