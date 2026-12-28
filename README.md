@@ -4,7 +4,7 @@
 
 ## 最新版本
 
-- v1.5.8（versionCode 25）
+- v1.5.9（versionCode 26）
 - 主界面四页横滑：我的 / 首页 / 发现 / 收藏，默认进入首页
 - 安装包：见 [Releases](../../releases/latest)
 - 包名：`com.qmusic.watch`
@@ -12,7 +12,7 @@
 
 ## 安装
 
-1. 下载 `qmusic-watch-1.5.8.apk`。
+1. 下载 `qmusic-watch-1.5.9.apk`。
 2. 通过 adb 或手表文件管理器安装。
 3. 打开 App → 我的 → 设置 → 音源设置，填写聆澜音源 API Key。
 4. 我的 → 登录，用手机 QQ / 微信扫码。
@@ -26,22 +26,34 @@
 - 收藏：我喜欢歌曲、播放全部、取消收藏；本地缓存完整收藏顺序，断网时仍按原顺序显示全部收藏并标注“已下载”，点播放自动按收藏顺序仅播放已下载歌曲
 - 全列表批量选择下载：支持顶部「批量下载」与长按歌曲勾选；我的下载支持多选批量删除
 - 播放器：封面取色渐变背景、左滑进歌词、5 档歌词字号、超长歌词自动换行、暂停浏览整首
-- 后台保活：显式 `stopWithTask=false`、前台服务 `START_STICKY` 真实恢复播放、无超时唤醒锁每秒自检、音频焦点自控与超时恢复、流卡死看门狗、限长前缀预缓存、设置页提供「后台保活」与「播放诊断日志」入口
+- 后台保活：`SimpleCache` 后台异步初始化防启动超时、`startForeground` 提前到 `onCreate` 首行、ExoPlayer 音频缓冲限 10–20 秒/8MB、`START_STICKY` 真实恢复播放、黑屏 `onPause` 注销 UI 监听、冷启动自动续播、无超时唤醒锁每秒自检、音频焦点自控与看门狗、限长前缀预缓存
 - 账号：QQ/微信扫码、自动续期（凭证字段合并保护）、播放历史上传
 - 更新：GitHub 镜像加速下载，显示进度，安装后自动清理安装包
 
 ## 更新记录
 
+### v1.5.9
+
+根据 v1.5.7 真机导出的诊断日志与 Android 8.1 源码逐毫秒定位“黑屏播一段时间后无声、无崩溃记录、点 App 是重新打开”的根因并修复：
+- **根除进程启动超时强杀（关键修复）**：深入排查发现 `Media3 SimpleCache` 构造会在调用线程 `ConditionVariable.block()` 同步等待全盘扫描 + SQLite 索引恢复 + 写索引；我们在 `App.onCreate` 主线程同步调用了它，慢闪存或上次进程被杀后卡满 10 秒即触发 AMS `PROC_START_TIMEOUT`，系统直接 SIGKILL 进程（无 Java 崩溃记录）并移除服务待启动队列、**永久取消 `START_STICKY` 自动重启**——所以黑屏停播后点图标变成冷启动、且不会自动续播。现改为 `MediaCache` 专用后台线程异步初始化，主线程只读 volatile 引用，未就绪时自动降级直读上游流，绝不阻塞启动。
+- **第一时间进入前台**：`PlaybackService.onCreate` 第一行即 `startForeground()`（先创建 Channel + 基础通知，`MediaSession` 就绪后再补 MediaStyle），杜绝 Android 8.1 前台服务 5 秒超时按后台 ANR 静默 SIGKILL 进程。
+- **降低内存压力防 LMK**：ExoPlayer 音频缓冲限制为最短 10s / 最长 20s / 目标字节 8MB；关闭 ExoPlayer 内置 becomingNoisy 处理避免与自带接收器重复；`StatsStore` 脱离 `SharedPreferences`（避免黑屏 `activitySlept`/`onStop` 时 `QueuedWork.waitToFinish()` 在主线程等整份 SP 写盘 fsync），改为后台单线程原子写 `listen_stats.json` 并限制最多保留 300 首。
+- **启动主线程减负**：`DownloadStore` 下载文件完整性校验移到后台；`PlaybackDiag` 的上次会话检测、日志尾部读取、版本号读取全部后台化；`PlaybackStateStore` 读文件加 512KB 保护；播放进度持久化使用独立线程，不再与网络历史上报抢线程（15 秒心跳落盘不被 8~12 秒网络超时拖延）。
+- **黑屏零 UI 负载**：`PlayerActivity`、`MiniPlayer`、`QueueActivity` 改为 `onResume` 注册 / `onPause` 注销 `PlaybackBus`（手表黑屏通常只回调 `onPause` 不回调 `onStop`）；`PlayerActivity.render` 对文本、播放图标、时长、进度、错误提示全部判等去重，不再每秒无变化触发整树 measure/layout/draw。
+- **自动续播兜底**：`MainActivity` 冷启动时若检测到上次仍是“希望播放”状态（非用户主动暂停）且当前服务未在播放，自动发 `ACTION_RESUME` 从上次进度续播；`onDestroy` 时持久化 `wantPlaying=true`（修复旧版 `onDestroy` 先把状态清 false 再保存导致 STICKY 恢复不自动续播的问题）。
+- **诊断增强**：`onDestroy` 同步直接写诊断日志与会话标记（区分主动销毁与 SIGKILL 强杀）；播放心跳每 30 秒记录一次 Java 堆与系统可用内存水位（若再异常可据日志判断是否为 LMK）。
+- 说明：本次排查确认日志里首次死亡发生在 21:04:55 歌曲正常播放途中（无异常回调，属外部强杀），而 21:05:00 由系统 STICKY 拉起的新进程只打出一行 `App 启动` 就在约 9.3 秒后消失，正是 `App.onCreate` 卡满 `PROC_START_TIMEOUT` 被系统 `start timeout` 强杀并取消服务重启所致；该日志由 v1.5.7 导出，建议升级 v1.5.9 验证。
+
 ### v1.5.8
 
 二次深度代码审查后针对“黑屏停播 / 无崩溃记录 / 播放中断”进一步修复：
-- **修复半截下载文件被当完整歌曲导致播到一半提前结束跳歌**：`downloadToFileResume` 现在严格校验实际接收字节数是否等于 Content-Length/Content-Range 总长度；收到 `206` 但缺少有效 `Content-Range` 起点时不再盲目追加而是整体重写；接入 `CancelSignal` 按秒检查取消信号及时关闭 socket，不再因卡在慢速读取中持续占用后台网络。
-- **预缓存不再抢占当前播放与挤爆缓存**：`CacheWriter` 只预缓存下一首的前 4MB（替代整曲预取，避免两首 FLAC 挤爆默认 20MB 缓存触发频繁淘汰）；切歌/重解析一开始就立即取消正在进行的预缓存（旧版在解析期间旧预缓存仍占带宽）；统一 `cacheKey` 为实际音质键，不再把降级音质 URL 映射到原音质缓存键。
-- **缓存淘汰彻底移出 `SimpleCache` 锁与播放读线程**：`SizeLimitedCacheEvictor` 回调内只更新内存索引，文件删除与 SQLite 索引清理全部放到专用低优先级线程异步执行，杜绝播放读线程因删文件/fsync 阻塞而卡流。
-- **队列传递与主线程 IO 清理**：大队列改为同进程内存引用传递（避免主线程序列化几百首歌曲 JSON 卡顿及 Binder 1MB `TransactionTooLargeException`）；本地歌词 QRC JSON 解析移到后台线程；设置页存储统计与孤儿文件清理移到后台；`index.json` 改后台合并原子写入；删除正在播放的本地歌曲时自动切到在线源续播（离线则切下一首已下载），不再直接断音。
-- **登录凭证刷新防覆盖与并发保护**：`refreshCredential` 加 `synchronized` 防止并发刷新相互覆盖 `refresh_key`；刷新接口返回部分字段时与旧凭证合并（保留 `openid`/`access_token`/`unionid`/`refresh_key`/`loginType` 等），不再把缺失字段写成空导致下次刷新失败；设置页提示“登录已过期”并提供重新扫码入口。
-- **保活与看门狗细节补强**：瞬时焦点丢失（`AUDIOFOCUS_LOSS_TRANSIENT`）超过 15 秒未收到焦点归还（`GAIN`）时主动重新申请焦点恢复，杜绝部分手表 ROM 不发 GAIN 导致永久静默暂停；焦点恢复与睡眠定时结束时正确恢复音量；后台 `Async` 任务与心跳的未捕获异常全部兜底拦截，避免单线程异常杀死整个应用与播放进程；DNS 兜底客户端复用单个实例（修复每次新建 OkHttpClient 连接池/线程泄漏），空解析结果正确抛出 `UnknownHostException`。
-- **诊断与崩溃日志加固**：会话存活标记改用 `AtomicFile` 原子写入（防 0 字节截断漏检），日志超限时保留 `.old` 轮转备份而非覆盖，崩溃日志改为追加保留历史并在诊断日志同步记录。
+- **修复半截下载文件被当完整歌曲导致播到一半提前结束跳歌**：`downloadToFileResume` 严格校验实际接收字节数是否等于 Content-Length/Content-Range 总长度；收到 `206` 但缺少有效 `Content-Range` 起点时整体重写；接入 `CancelSignal` 按秒检查取消信号及时关闭 socket。
+- **预缓存不再抢占当前播放与挤爆缓存**：`CacheWriter` 只预缓存下一首前 4MB（`DataSpec.length` 限长）；切歌/重解析一开始立即取消预缓存；统一 `cacheKey` 为实际音质键。
+- **缓存淘汰彻底移出 `SimpleCache` 锁与播放读线程**：`SizeLimitedCacheEvictor` 回调只更新内存索引，文件删除与 SQLite 清理全部投递专用低优先级线程异步执行。
+- **队列传递与主线程 IO 清理**：大队列改为同进程内存引用传递；本地歌词 QRC 解析移到后台；设置页存储统计与孤儿清理后台化；`index.json` 后台合并原子写；删除正在播放的本地歌曲时自动切在线源续播。
+- **登录凭证刷新防覆盖与并发保护**：`refreshCredential` 加 `synchronized`；部分字段响应与旧凭证合并；设置页提示过期并提供重新扫码入口。
+- **保活与看门狗细节补强**：瞬时焦点丢失超过 15 秒主动重新申请；后台 `Async` 任务与心跳异常全部兜底拦截；DNS 兜底客户端复用单例并正确抛 `UnknownHostException`。
+- **诊断与崩溃日志加固**：会话标记 `AtomicFile` 原子写、日志超限 `.old` 轮转、崩溃日志追加保留。
 - 说明：经核对 Android 官方文档，Service 的 `stopWithTask` 默认值本就是 `false`，显式声明作为双保险保留。
 
 ### v1.5.7
